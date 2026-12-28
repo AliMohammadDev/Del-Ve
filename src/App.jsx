@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react';
 import Billing from './Billing';
-import InstallApp from './InstallApp';
 import { loadAppData, saveStoredValue } from './storage';
 
 const normalizeItemType = (type) => type.trim().replace(/\s+/g, ' ');
@@ -551,7 +550,6 @@ function App() {
       )}
 
       <footer className={`mt-10 sm:mt-12 py-6 border-t text-center relative z-10 w-full transition-colors duration-300 no-print ${darkMode ? 'border-slate-800' : 'border-blue-100'}`}>
-        <InstallApp darkMode={darkMode} />
         <div className={`inline-flex items-center gap-2 px-5 py-2 rounded-full shadow-md border ${darkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-blue-50'
           }`}>
           <a
