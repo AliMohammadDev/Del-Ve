@@ -1,57 +1,117 @@
 import { useState, useEffect } from 'react';
+import Billing from './Billing';
+import InstallApp from './InstallApp';
+import { loadAppData, saveStoredValue } from './storage';
+
+const normalizeItemType = (type) => type.trim().replace(/\s+/g, ' ');
 
 function App() {
+  const [initialData] = useState(loadAppData);
+  const [storageWarning, setStorageWarning] = useState(initialData.warning);
+  const [isOffline, setIsOffline] = useState(() => !navigator.onLine);
   // 1. استرجاع البيانات مباشرة عند البداية لتجنب مسح الـ localStorage عند الـ Refresh
-  const [orders, setOrders] = useState(() => {
-    const saved = localStorage.getItem('fataer-pro');
-    return saved ? JSON.parse(saved) : [];
-  });
+  const [orders, setOrders] = useState(initialData.orders);
 
   // استرجاع أسماء الأشخاص المحفوظة مسبقاً للاقتراحات
-  const [savedNames, setSavedNames] = useState(() => {
-    const saved = localStorage.getItem('fataer-names');
-    return saved ? JSON.parse(saved) : [];
-  });
+  const [savedNames, setSavedNames] = useState(initialData.savedNames);
 
   const [name, setName] = useState('');
   const [items, setItems] = useState([{ type: '', count: 1 }]);
   const [editingId, setEditingId] = useState(null);
+  const [deletedOrders, setDeletedOrders] = useState(null);
+  const [activeView, setActiveView] = useState('orders');
+  const [deletedInvoice, setDeletedInvoice] = useState(null);
+  const [deliveryFee, setDeliveryFee] = useState(initialData.deliveryFee);
+  const [invoicePrices, setInvoicePrices] = useState(initialData.invoicePrices);
+  const [savedTypes, setSavedTypes] = useState(() => {
+    return [...new Set([
+      ...initialData.savedTypes,
+      ...orders.flatMap(order => order.items.map(item => normalizeItemType(item.type))),
+    ])];
+  });
 
   // Dark mode state
-  const [darkMode, setDarkMode] = useState(() => {
-    return localStorage.getItem('fataer-theme') === 'dark';
-  });
+  const [darkMode, setDarkMode] = useState(initialData.theme === 'dark');
+
+  useEffect(() => {
+    const updateConnection = () => setIsOffline(!navigator.onLine);
+    window.addEventListener('online', updateConnection);
+    window.addEventListener('offline', updateConnection);
+    window.dispatchEvent(new Event('delve-ready'));
+    return () => {
+      window.removeEventListener('online', updateConnection);
+      window.removeEventListener('offline', updateConnection);
+    };
+  }, []);
+
+  useEffect(() => {
+    const onStorageError = () => setStorageWarning('تعذر حفظ التغييرات في المتصفح. خلّي الصفحة مفتوحة لحتى تتأكد من توفر مساحة التخزين.');
+    window.addEventListener('delve-storage-error', onStorageError);
+    return () => window.removeEventListener('delve-storage-error', onStorageError);
+  }, []);
 
   // 2. الحفظ التلقائي عند تغير الطلبات
   useEffect(() => {
-    localStorage.setItem('fataer-pro', JSON.stringify(orders));
+    saveStoredValue('fataer-pro', JSON.stringify(orders));
   }, [orders]);
 
   // الحفظ التلقائي لأسماء الأشخاص الفريدة
   useEffect(() => {
-    localStorage.setItem('fataer-names', JSON.stringify(savedNames));
+    saveStoredValue('fataer-names', JSON.stringify(savedNames));
   }, [savedNames]);
 
   useEffect(() => {
-    localStorage.setItem('fataer-theme', darkMode ? 'dark' : 'light');
+    saveStoredValue('fataer-theme', darkMode ? 'dark' : 'light');
   }, [darkMode]);
+
+  useEffect(() => {
+    saveStoredValue('fataer-types', JSON.stringify(savedTypes));
+  }, [savedTypes]);
+
+  useEffect(() => {
+    saveStoredValue('fataer-invoice', JSON.stringify(invoicePrices));
+  }, [invoicePrices]);
+
+  useEffect(() => {
+    saveStoredValue('fataer-delivery', deliveryFee);
+  }, [deliveryFee]);
+
+  useEffect(() => {
+    if (!deletedOrders) return;
+    const timer = setTimeout(() => setDeletedOrders(null), 8000);
+    return () => clearTimeout(timer);
+  }, [deletedOrders]);
+
+  const resetForm = () => {
+    setEditingId(null);
+    setName('');
+    setItems([{ type: '', count: 1 }]);
+  };
 
   const addNewItemRow = () => {
     setItems([...items, { type: '', count: 1 }]);
   };
 
   const updateItemField = (index, field, value) => {
-    const newItems = [...items];
-    newItems[index][field] = value;
-    setItems(newItems);
+    setItems(current => current.map((item, i) => i === index ? { ...item, [field]: value } : item));
   };
 
   const handleAction = () => {
-    if (!name.trim() || items.some(item => !item.type || item.count < 1)) {
+    const normalizedItems = items.map(item => ({
+      type: normalizeItemType(item.type),
+      count: Number(item.count),
+    }));
+
+    if (!name.trim() || normalizedItems.some(item => !item.type)) {
       return alert("يرجى كتابة اسم الشخص وتعبئة جميع الأصناف");
     }
 
+    if (normalizedItems.some(item => !Number.isSafeInteger(item.count) || item.count < 1)) {
+      return alert('يرجى إدخال كمية صحيحة أكبر من صفر لكل صنف (مثل 1 أو 2 أو 3)');
+    }
+
     const trimmedName = name.trim();
+    setSavedTypes(current => [...new Set([...current, ...normalizedItems.map(item => item.type)])]);
 
     // إضافة الاسم لقائمة الأسماء المحفوظة إذا لم يكن موجوداً من قبل
     if (!savedNames.includes(trimmedName)) {
@@ -59,15 +119,14 @@ function App() {
     }
 
     if (editingId) {
-      setOrders(orders.map(o => o.id === editingId ? { ...o, name: trimmedName, items: [...items] } : o));
+      setOrders(orders.map(o => o.id === editingId ? { ...o, name: trimmedName, items: normalizedItems } : o));
       setEditingId(null);
     } else {
-      const newOrder = { id: Date.now(), name: trimmedName, items: [...items] };
+      const newOrder = { id: crypto.randomUUID(), name: trimmedName, items: normalizedItems };
       setOrders([...orders, newOrder]);
     }
 
-    setName('');
-    setItems([{ type: '', count: 1 }]);
+    resetForm();
   };
 
   const startEdit = (order) => {
@@ -78,10 +137,12 @@ function App() {
   };
 
   const getTotals = () => {
-    const totals = {};
+    const totals = Object.create(null);
     orders.forEach(order => {
       order.items.forEach(item => {
-        totals[item.type] = (totals[item.type] || 0) + parseInt(item.count);
+        // توحيد أسماء الأصناف حتى للطلبات المحفوظة سابقاً، دون اقتطاع الكميات.
+        const type = normalizeItemType(item.type);
+        totals[type] = (totals[type] || 0) + Number(item.count);
       });
     });
     return totals;
@@ -90,8 +151,38 @@ function App() {
   const clearAllOrders = () => {
     const confirmClear = window.confirm("⚠️ هل أنت متأكد من حذف جميع الطلبات؟ سيتم مسح القائمة بالكامل!");
     if (confirmClear) {
+      setDeletedInvoice({ prices: invoicePrices, deliveryFee });
+      setInvoicePrices({});
+      setDeliveryFee('');
+      setDeletedOrders(orders.map((order, index) => ({ order, index })));
       setOrders([]);
+      resetForm();
     }
+  };
+
+  const deleteOrder = (id) => {
+    setDeletedInvoice(null);
+    setDeletedOrders(orders.flatMap((order, index) => order.id === id ? [{ order, index }] : []));
+    setOrders(current => current.filter(order => order.id !== id));
+    if (editingId === id) resetForm();
+  };
+
+  const undoDelete = () => {
+    if (deletedInvoice) {
+      setInvoicePrices(current => ({ ...deletedInvoice.prices, ...current }));
+      setDeliveryFee(current => current === '' ? deletedInvoice.deliveryFee : current);
+    }
+    setDeletedInvoice(null);
+    setOrders(current => {
+      const restored = [...current];
+      deletedOrders.forEach(({ order, index }) => {
+        if (!restored.some(existing => existing.id === order.id)) {
+          restored.splice(index, 0, order);
+        }
+      });
+      return restored;
+    });
+    setDeletedOrders(null);
   };
 
   // وظيفة تصدير وطباعة النتائج كـ PDF
@@ -109,7 +200,7 @@ function App() {
     try {
       await navigator.clipboard.writeText(text);
       alert('تم نسخ الإحصائيات النهائية بنجاح ✅');
-    } catch (error) {
+    } catch {
       alert('تعذر نسخ الإحصائيات');
     }
   };
@@ -152,8 +243,6 @@ function App() {
     <div className={`min-h-screen p-3 sm:p-4 md:p-8 relative overflow-x-hidden app-container flex flex-col justify-between transition-colors duration-300 ${darkMode ? 'bg-slate-900 text-slate-100' : 'bg-slate-50 text-slate-900'}`} dir="rtl">
 
       <style>{`
-        @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@300;400;600;750;900&display=swap');
-        
         .app-container, .app-container * {
           font-family: 'Cairo', sans-serif !important;
         }
@@ -184,7 +273,7 @@ function App() {
 
         /* تخصيص الطباعة وتصدير الـ PDF */
         @media print {
-          body {
+          body, .app-container {
             background: white !important;
             color: black !important;
           }
@@ -196,6 +285,12 @@ function App() {
             border: none !important;
             background: white !important;
             color: black !important;
+          }
+          .print-container * {
+            background: transparent !important;
+            color: black !important;
+            border-color: #ddd !important;
+            opacity: 1 !important;
           }
         }
       `}</style>
@@ -236,6 +331,30 @@ function App() {
           نظام الطلبات الذكي 🌯
         </h1>
 
+        {isOffline && (
+          <div role="status" className={`mb-4 px-4 py-3 rounded-xl border flex items-start gap-3 text-sm no-print ${darkMode ? 'bg-slate-800 border-slate-700 text-slate-200' : 'bg-indigo-50 border-indigo-100 text-indigo-900'}`}>
+            <span aria-hidden="true">📡</span>
+            <div><p className="font-bold">أنت بدون إنترنت</p><p className="mt-1 text-xs leading-6 opacity-80">طلباتك وحساباتك شغّالة ومحفوظة على هالجهاز. مشاركة واتساب بتحتاج اتصال.</p></div>
+          </div>
+        )}
+
+        <nav aria-label="أقسام التطبيق" className={`flex gap-1 p-1.5 mb-6 rounded-2xl no-print ${darkMode ? 'bg-slate-800' : 'bg-slate-200/70'}`}>
+          {[['orders', '📝 الطلبات'], ['billing', '🧾 حساب الفاتورة']].map(([view, label]) => (
+            <button key={view} onClick={() => setActiveView(view)} aria-pressed={activeView === view} className={`flex-1 px-2 py-3 rounded-xl text-sm sm:text-base font-bold cursor-pointer transition-colors ${activeView === view ? 'bg-indigo-600 text-white shadow-sm' : darkMode ? 'text-slate-300 hover:bg-slate-700' : 'text-slate-600 hover:bg-white/70'}`}>
+              {label}
+            </button>
+          ))}
+        </nav>
+
+        {storageWarning && <p role="alert" className={`mb-4 p-3 rounded-xl text-sm no-print ${darkMode ? 'bg-amber-950 text-amber-200' : 'bg-amber-50 text-amber-900'}`}>{storageWarning}</p>}
+
+        {activeView === 'billing' ? (
+          <Billing orders={orders} prices={invoicePrices} darkMode={darkMode} onBack={() => setActiveView('orders')}
+            deliveryFee={deliveryFee} onDeliveryChange={setDeliveryFee}
+            onPriceChange={(type, total, quantity) => setInvoicePrices(current => ({ ...current, [type]: { total, quantity } }))} />
+        ) : (
+          <>
+
         {/* نموذج الإدخال (يُخفى وقت الطباعة) */}
         <div className={`p-4 sm:p-6 rounded-2xl shadow-md border-t-4 border-indigo-500 mb-6 transition-colors duration-300 no-print ${darkMode ? 'bg-slate-800 border-slate-700' : 'bg-white'}`}>
 
@@ -265,6 +384,7 @@ function App() {
                     : 'bg-white border-slate-200 text-slate-900 focus:ring-2 focus:ring-indigo-400'
                     }`}
                   placeholder="نوع الفطيرة"
+                  list="saved-types-list"
                   value={item.type}
                   onChange={(e) => updateItemField(index, 'type', e.target.value)}
                 />
@@ -278,6 +398,7 @@ function App() {
                     value={item.count}
                     onChange={(e) => updateItemField(index, 'count', e.target.value)}
                     min="1"
+                    step="1"
                   />
                   {items.length > 1 && (
                     <button
@@ -289,6 +410,10 @@ function App() {
               </div>
             ))}
           </div>
+
+          <datalist id="saved-types-list">
+            {savedTypes.map(type => <option key={type} value={type} />)}
+          </datalist>
 
           <div className="flex flex-col sm:flex-row gap-2 mt-4">
             <button
@@ -306,6 +431,11 @@ function App() {
             >
               {editingId ? 'تحديث الطلب الكامل ✓' : 'حفظ الطلب النهائي ✓'}
             </button>
+            {editingId && (
+              <button onClick={resetForm} className={`px-4 py-3 rounded-xl font-bold text-sm cursor-pointer ${darkMode ? 'bg-slate-700 hover:bg-slate-600' : 'bg-gray-100 hover:bg-gray-200'}`}>
+                إلغاء التعديل
+              </button>
+            )}
           </div>
         </div>
 
@@ -328,7 +458,7 @@ function App() {
                 {/* زر تصدير PDF / طباعة */}
                 <button
                   onClick={exportToPDF}
-                  className="bg-emerald-700 hover:bg-emerald-800 text-white text-xs px-4 py-2 rounded-full font-bold transition-all shadow-lg flex items-center justify-center gap-1 cursor-pointer flex-1 sm:flex-none"
+                  className="bg-emerald-700 hover:bg-emerald-800 text-white text-xs px-4 py-2 rounded-full font-bold transition-all shadow-lg flex items-center justify-center gap-1 cursor-pointer flex-1 sm:flex-none no-print"
                   title="تصدير النتائج إلى PDF"
                 >
                   <span>تصدير PDF</span>
@@ -354,7 +484,7 @@ function App() {
                 </button>
               </div>
             </div>
-            <div className="flex flex-gap-2 sm:gap-4 flex-wrap">
+            <div className="flex gap-2 sm:gap-4 flex-wrap">
               {Object.entries(getTotals()).map(([type, total]) => (
                 <div key={type} className="bg-white/10 px-3 py-1.5 sm:px-4 sm:py-2 rounded-lg border border-white/25 text-sm sm:text-base">
                   <span className="font-bold">{type}:</span> <span className="text-lg sm:text-xl font-black text-yellow-400">{total}</span>
@@ -376,6 +506,14 @@ function App() {
                 </tr>
               </thead>
               <tbody className={`divide-y ${darkMode ? 'divide-slate-700' : 'divide-gray-100'}`}>
+                {orders.length === 0 && (
+                  <tr>
+                    <td colSpan={3} className="p-8 text-center">
+                      <p className="font-bold">لسه ما أضفت طلبات 🌯</p>
+                      <p className="mt-2 text-sm opacity-70">اكتب اسم الشخص والأصناف بالأعلى، واضغط حفظ الطلب.</p>
+                    </td>
+                  </tr>
+                )}
                 {orders.map(order => (
                   <tr key={order.id} className={`transition-colors ${darkMode ? 'hover:bg-slate-700/50' : 'hover:bg-gray-50'}`}>
                     <td className={`p-3 sm:p-4 font-bold text-sm sm:text-base ${darkMode ? 'text-slate-100' : 'text-gray-800'}`}>{order.name}</td>
@@ -393,7 +531,7 @@ function App() {
                     </td>
                     <td className="p-3 sm:p-4 text-center space-x-reverse space-x-1 sm:space-x-2 no-print">
                       <button onClick={() => startEdit(order)} className={`px-2 py-1.5 rounded-lg text-xs sm:text-sm cursor-pointer ${darkMode ? 'text-blue-400 hover:bg-slate-700' : 'text-blue-500 hover:bg-blue-50'}`}>تعديل</button>
-                      <button onClick={() => setOrders(orders.filter(o => o.id !== order.id))} className={`px-2 py-1.5 rounded-lg text-xs sm:text-sm cursor-pointer ${darkMode ? 'text-red-400 hover:bg-slate-700' : 'text-red-500 hover:bg-red-50'}`}>حذف</button>
+                      <button onClick={() => deleteOrder(order.id)} className={`px-2 py-1.5 rounded-lg text-xs sm:text-sm cursor-pointer ${darkMode ? 'text-red-400 hover:bg-slate-700' : 'text-red-500 hover:bg-red-50'}`}>حذف</button>
                     </td>
                   </tr>
                 ))}
@@ -401,9 +539,19 @@ function App() {
             </table>
           </div>
         </div>
+          </>
+        )}
       </div>
 
+      {deletedOrders && (
+        <div className={`fixed bottom-4 inset-x-3 sm:inset-x-auto sm:left-4 z-50 p-4 rounded-2xl shadow-xl border flex flex-wrap items-center justify-between gap-3 no-print ${darkMode ? 'bg-slate-800 border-slate-600' : 'bg-white border-slate-200'}`}>
+          <p role="status" className="text-sm">تم حذف {deletedOrders.length} طلب. يمكنك التراجع عن آخر حذف خلال 8 ثوانٍ.</p>
+          <button onClick={undoDelete} className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold cursor-pointer">تراجع</button>
+        </div>
+      )}
+
       <footer className={`mt-10 sm:mt-12 py-6 border-t text-center relative z-10 w-full transition-colors duration-300 no-print ${darkMode ? 'border-slate-800' : 'border-blue-100'}`}>
+        <InstallApp darkMode={darkMode} />
         <div className={`inline-flex items-center gap-2 px-5 py-2 rounded-full shadow-md border ${darkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-blue-50'
           }`}>
           <a

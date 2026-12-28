@@ -32,8 +32,71 @@
     />
     <meta property="og:image" content="/del-ve.png" />
     <meta property="og:type" content="website" />
+    <style>
+      #startup-loader {
+        --boot-bg: #f8fafc;
+        --boot-text: #172033;
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+        background: radial-gradient(ellipse at 50% 40%, #6366f114, transparent 60%), var(--boot-bg);
+        color: var(--boot-text);
+        font-family: Cairo, system-ui, sans-serif;
+        text-align: center;
+        transition: opacity .25s ease, visibility .25s ease;
+      }
+      #startup-loader[data-theme="dark"] { --boot-bg: #0f172a; --boot-text: #f1f5f9; }
+      #startup-loader.boot-ready { opacity: 0; visibility: hidden; pointer-events: none; }
+      .boot-card { width: min(100%, 340px); }
+      .boot-mark { position: relative; display: grid; place-items: center; width: 120px; height: 120px; margin: 0 auto; }
+      .boot-mark::before, .boot-mark::after { content: ''; position: absolute; border-radius: 50%; }
+      .boot-mark::before { inset: 0; border: 3px solid #6366f125; border-top-color: #6366f1; border-right-color: #a78bfa; animation: boot-spin 1.3s linear infinite; }
+      .boot-mark::after { inset: 11px; border: 2px dashed #8b5cf14d; animation: boot-spin 8s linear infinite reverse; }
+      .boot-icon { display: grid; place-items: center; width: 76px; height: 76px; border-radius: 25px; background: linear-gradient(135deg, #6366f11a, #a78bfa24); font-size: 38px; animation: boot-float 2s ease-in-out infinite; }
+      #startup-retry { margin-top: 20px; padding: 11px 22px; background: #4f46e5; color: white; border: 0; border-radius: 12px; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
+      #startup-retry:focus-visible { outline: 3px solid #a78bfa; outline-offset: 4px; }
+      #startup-loader[data-state="error"] .boot-mark::before, #startup-loader[data-state="error"] .boot-mark::after, #startup-loader[data-state="error"] .boot-icon { animation-play-state: paused; }
+      @keyframes boot-spin { to { transform: rotate(360deg); } }
+      @keyframes boot-float { 50% { transform: translateY(-5px); } }
+      @media (prefers-reduced-motion: reduce) { #startup-loader *, #startup-loader *::before, #startup-loader *::after { animation: none !important; transition: none !important; } }
+      @media print { #startup-loader { display: none; } }
+    </style>
   </head>
   <body>
+    <div id="startup-loader" role="status" aria-live="polite" aria-label="جاري تحميل التطبيق">
+      <div class="boot-card">
+        <div class="boot-mark" aria-hidden="true"><span class="boot-icon">🌯</span></div>
+        <button id="startup-retry" type="button" aria-label="إعادة المحاولة" title="إعادة المحاولة" hidden><span aria-hidden="true">↻</span></button>
+      </div>
+    </div>
+    <script>
+      (() => {
+        const loader = document.getElementById('startup-loader');
+        const retry = document.getElementById('startup-retry');
+        try { loader.dataset.theme = localStorage.getItem('fataer-theme') || 'light'; } catch { /* Use the default theme if storage is unavailable. */ }
+        const showRetry = () => {
+          loader.dataset.state = 'error';
+          retry.hidden = false;
+        };
+        retry.addEventListener('click', () => window.location.reload());
+        const onError = event => {
+          if (event.target instanceof HTMLScriptElement || event instanceof ErrorEvent) showRetry();
+        };
+        window.addEventListener('error', onError, true);
+        const timeout = setTimeout(showRetry, 12000);
+        window.addEventListener('delve-ready', () => {
+          clearTimeout(timeout);
+          window.removeEventListener('error', onError, true);
+          loader.classList.add('boot-ready');
+          loader.setAttribute('aria-hidden', 'true');
+          setTimeout(() => loader.remove(), 260);
+        }, { once: true });
+      })();
+    </script>
+    <noscript><style>#startup-loader { display: none; }</style><p>فعّل JavaScript بالمتصفح لتقدر تستخدم التطبيق.</p></noscript>
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
